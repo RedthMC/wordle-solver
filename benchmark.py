@@ -1,125 +1,143 @@
-import concurrent.futures
-import sys
+"""
+Benchmark: average tries using only words found in count_1w.txt (8,754 words).
+
+Tests the solver against the filtered word list (words-filtered.txt) using
+the algorithm module for entropy calculation and scoring.
+"""
+
+import json
+import os
 import time
+from collections import Counter
 
 import algorithm
 
-ROWS = 6
+COUNTS_FILE = r"assets/count_1w.txt"
+FILTERED_FILE = r"assets/words-filtered.txt"
+OPENER_CACHE = r"assets/opener_filtered_cache.json"
+SAMPLE_SIZE = 8754  # test all 8,754 filtered words
+MAX_TRIES = 6
 
 
-def simulate_game(args):
-    answer, opener, max_guesses = args
-    board = []
-    for turn in range(max_guesses):
-        guess = opener if turn == 0 else algorithm.get_best_guess(
-            algorithm.all_answers, algorithm.get_possible_answers(board)
-        )
-        pattern = algorithm.get_feedback_pattern(guess, answer)
-        board.append({"guess": guess, "pattern": pattern})
-        if pattern == "GGGGG":
-            return turn + 1
-    return "Fail"
-
-
-def get_opener():
-    return algorithm.get_ranked_guesses_by_board([])[0][0]
-
-
-def run_benchmark(progress_callback=None):
-    answers = algorithm.all_answers
-    opener = get_opener()
-    total = len(answers)
-    results = {f"{i+1} guesses": 0 for i in range(ROWS)}
-    results["Fail"] = 0
-    completed = 0
-
-    with concurrent.futures.ProcessPoolExecutor() as executor:
-        futures = {}
-        remaining = list(answers)
-
-        for _ in range(min(len(remaining), 4)):
-            ans = remaining.pop(0)
-            futures[executor.submit(simulate_game, (ans, opener, ROWS))] = ans
-
-        while futures:
-            done = [f for f in futures if f.done()]
-            if not done:
-                time.sleep(0.05)
+def load_frequencies(path):
+    freq = set()
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
                 continue
-
-            for f in done:
-                del futures[f]
-                completed += 1
-                res = f.result()
-                key = "Fail" if res == "Fail" else f"{res} guesses"
-                results[key] += 1
-
-                if progress_callback:
-                    progress_callback(completed, total)
-
-                if remaining:
-                    ans = remaining.pop(0)
-                    futures[executor.submit(simulate_game, (ans, opener, ROWS))] = ans
-
-    return results
+            parts = line.split("\t")
+            if len(parts) >= 2:
+                word = parts[0].strip().lower()
+                freq.add(word)
+    return freq
 
 
-def print_results(results, partial=False):
-    if not results:
-        print("No results to display.")
-        return
+def load_words(filename):
+    with open(filename, "r", encoding="utf-8") as f:
+        return [line.strip() for line in f if line.strip()]
 
-    total = sum(results.values())
-    print("\n" + "=" * 50)
-    print("Benchmark Results")
-    print("=" * 50)
-    print(f"Total games: {total}\n")
 
-    for i in range(1, 7):
-        count = results.get(f"{i} guesses", 0)
-        if count:
-            pct = count / total * 100
-            bar = "#" * int(pct / 2)
-            print(f"  {i} guesses: {count:>5} ({pct:>5.1f}%) {bar}")
+def compute_opener(guesses, possible_answers):
+    """Compute the best opening guess and cache it."""
+    if os.path.exists(OPENER_CACHE):
+        with open(OPENER_CACHE, "r", encoding="utf-8") as f:
+            cache = json.load(f)
+        print(f"Loaded cached opener: {cache['opener']} (score: {cache['score']:.4f})")
+        return cache["opener"]
 
-    fail = results.get("Fail", 0)
-    if fail:
-        pct = fail / total * 100
-        bar = "#" * int(pct / 2)
-        print(f"  Fail: {fail:>5} ({pct:>5.1f}%) {bar}")
+    print(
+        f"Computing opener ({len(guesses)} guesses × {len(possible_answers)} answers)..."
+    )
+    start = time.perf_counter()
 
-    avg = sum(int(k.split()[0]) * v for k, v in results.items() if k != "Fail") / total
-    print(f"\nAverage guesses: {avg:.3f}")
+    best_guess = None
+    best_score = -1.0
+    for i, guess in enumerate(guesses):
+        score = algorithm.calculate_score(guess, possible_answers)
+        if score > best_score:
+            best_score = score
+            best_guess = guess
+        if (i + 1) % 1000 == 0:
+            print(f"  Progress: {i + 1}/{len(guesses)} guesses evaluated...")
 
-    if partial:
-        print("\n(Results are partial - stopped early)")
+    elapsed = time.perf_counter() - start
+    print(f"Opener: {best_guess} (score: {best_score:.4f}) computed in {elapsed:.2f}s")
 
-    print("=" * 50)
+    with open(OPENER_CACHE, "w", encoding="utf-8") as f:
+        json.dump({"opener": best_guess, "score": best_score}, f)
+
+    return best_guess
+
+
+def simulate_game(answer, guesses, possible_answers_set, opener):
+    remaining = set(possible_answers_set)
+    board = []
+
+    guess = opener
+    for try_num in range(1, MAX_TRIES + 1):
+        pattern = algorithm.get_feedback_pattern(guess, answer)
+        if pattern == "GGGGG":
+            return try_num
+
+        board.append({"guess": guess, "pattern": pattern})
+        remaining = {w for w in remaining if algorithm.get_feedback_pattern(guess, w) == pattern}
+
+        if not remaining:
+            return None
+
+        # Next guess: best scoring word from remaining possible answers
+        candidate_pool = list(remaining) if len(remaining) <= 500 else list(remaining)[:500]
+        guess = algorithm.get_best_guess(candidate_pool, remaining)
+
+    return None
 
 
 def main():
-    total = len(algorithm.all_answers)
-    print("=" * 50)
-    print("Wordle Benchmark")
-    print("=" * 50)
-    print(f"Total answers: {total}")
-    print("Calculating opener...")
-    opener = get_opener()
-    print(f"Opener: {opener}\n")
-    print("Press Ctrl+C to stop early.\n")
+    # Load count_1w.txt frequency set
+    freq_words = load_frequencies(COUNTS_FILE)
+    print(f"Loaded {len(freq_words):,} words with frequency data from count_1w.txt")
 
-    def progress(cur, tot):
-        pct = cur / tot * 100
-        sys.stdout.write(f"\rProgress: {cur}/{tot} ({pct:.1f}%)")
-        sys.stdout.flush()
+    # Load the already-filtered word list
+    test_answers = load_words(FILTERED_FILE)[:SAMPLE_SIZE]
+    print(f"\nBenchmarking on {len(test_answers):,} words from {FILTERED_FILE}\n")
 
-    try:
-        results = run_benchmark(progress_callback=progress)
-        print()
-        print("Benchmark complete!\n")
-        print_results(results)
-    except KeyboardInterrupt:
-        print("\nBenchmark stopped.")
+    # Compute/cache opener using algorithm module
+    opener = compute_opener(test_answers, set(test_answers))
+
+    # Run benchmark
+    print(f"\nSimulating games for {len(test_answers)} answers...")
+    start = time.perf_counter()
+
+    tries = []
+    failures = 0
+    for i, answer in enumerate(test_answers):
+        result = simulate_game(answer, test_answers, set(test_answers), opener)
+        if result is None:
+            failures += 1
+        else:
+            tries.append(result)
+
+        if (i + 1) % 1000 == 0:
+            print(f"  Progress: {i + 1}/{len(test_answers)} games...")
+
+    elapsed = time.perf_counter() - start
+
+    # Report
+    print("\n" + "=" * 50)
+    print("RESULTS (8,754 words from count_1w.txt)")
+    print("=" * 50)
+    print(f"Opener: {opener}")
+    print(f"Games tested: {len(test_answers)}")
+    print(f"Solved: {len(tries)} / {len(test_answers)}")
+    print(f"Failures: {failures}")
+    print(f"Average tries: {sum(tries) / len(tries):.3f}" if tries else "N/A")
+    print(f"Min tries: {min(tries)}" if tries else "N/A")
+    print(f"Max tries: {max(tries)}" if tries else "N/A")
+    print(f"Total time: {elapsed:.2f}s")
+
+    dist = Counter(tries)
+    print(f"Distribution: {dict(sorted(dist.items()))}")
 
 
 if __name__ == "__main__":

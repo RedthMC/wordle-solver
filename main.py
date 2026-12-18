@@ -2,6 +2,7 @@ import random
 import sys
 
 import pygame
+import pygame.freetype
 
 import algorithm
 
@@ -13,7 +14,7 @@ GAP = 8
 
 BG = (18, 18, 19)
 WHITE = (255, 255, 255)
-LIGHT_GRAY = (120, 120, 120)
+LIGHT_GRAY = (170, 170, 170)
 GRAY = (80, 80, 80)
 GREEN = (83, 141, 78)
 YELLOW = (181, 159, 59)
@@ -23,12 +24,13 @@ COLOR_DICTIONARY = {"G": GREEN, "Y": YELLOW, "X": GRAY}
 
 pygame.init()
 screen = pygame.display.set_mode((WIDTH, HEIGHT))
-pygame.display.set_caption("Wordle Solver")
+pygame.display.set_caption("Wordle 解題器")
 clock = pygame.time.Clock()
 
-title_font = pygame.font.SysFont("Consolas", 36, bold=True)
-letter_font = pygame.font.SysFont("Consolas", 32, bold=True)
-body_font = pygame.font.SysFont("Consolas", 18, bold=True)
+font_file = "assets/notosanstc-bold.ttf"
+title_font  = pygame.freetype.Font(font_file, size=36)
+letter_font = pygame.freetype.Font(font_file, size=32)
+body_font   = pygame.freetype.Font(font_file, size=18)
 
 letters = [[""] * COLS for _ in range(ROWS)]
 colors: list[list[tuple[int, int, int]]] = [[DARK_GRAY] * COLS for _ in range(ROWS)]
@@ -78,16 +80,14 @@ def color_to_code(c):
     return {GREEN: "G", YELLOW: "Y"}.get(c, "X")
 
 
-def draw_text_centered(text, font, color, x, y):
-    surface = font.render(text, True, color)
-    rect = surface.get_rect(center=(x, y))
-    screen.blit(surface, rect)
+def draw_text_centered(text, font: pygame.freetype.Font, color, x, y):
+    surface, rect_offset = font.render(text, color)
+    screen.blit(surface, (x - rect_offset.width // 2, y - rect_offset.y + font.get_rect("o").height // 2))
 
 
-def draw_text(text, font, color, x, y):
-    surface = font.render(text, True, color)
-    rect = surface.get_rect(topleft=(x, y))
-    screen.blit(surface, rect)
+def draw_text(text, font: pygame.freetype.Font, color, x, y):
+    surface, rect_offset = font.render(text, color)
+    screen.blit(surface, (x, y - rect_offset.y + font.get_rect("o").height))
 
 
 def button(rect, text, active=False, bg_color=None, font=None):
@@ -109,17 +109,32 @@ def button(rect, text, active=False, bg_color=None, font=None):
 
 def request_calculation():
     global info
+    import time
+
+    start = time.perf_counter()
+
     result = algorithm.get_ranked_guesses_by_board(build_board())
+    possible_answers = algorithm.get_possible_answers(build_board())
+
+    elapsed = time.perf_counter() - start
+
+    answer_count = len(possible_answers)
     info = []
 
-    info.append("best guess:")
+    info.append("最優猜測:")
     info.append(result[0][0])
     info.append("")
-    info.append("info gain:")
+    info.append("綜合評分:")
     info.extend(f"{w} - {b:.2f}" for w, b in result[:5])
     info.append("")
-    info.append("answers:")
-    info.extend(list(algorithm.get_possible_answers(build_board()))[:10])
+    info.append(f"可能答案: {answer_count} 個")
+    info.extend(list(possible_answers)[:10])
+    if answer_count > 10:
+        info.append("...")
+
+    info.append("")
+    info.append("計算耗時:")
+    info.append(f"{elapsed:.3f} 秒")
 
 
 def handle_key(key):
@@ -138,7 +153,6 @@ def handle_key(key):
             current_col = 0
             request_calculation()
             if pattern == "GGGGG":
-                print("You won!")
                 current_col = 0
                 current_row = ROWS
         elif key == pygame.K_BACKSPACE:
@@ -192,29 +206,29 @@ def draw_tabs():
 
     if button(
         pygame.Rect(LEFT_CENTER - tab_width - tab_gap, y, tab_width, tab_height),
-        "Guessing",
+        "遊戲模式",
         active=(mode == "guessing"),
     ):
         set_mode("guessing")
 
     if button(
         pygame.Rect(LEFT_CENTER + tab_gap, y, tab_width, tab_height),
-        "Customizing",
+        "破解模式",
         active=(mode == "customizing"),
     ):
         set_mode("customizing")
 
     subtitle = (
-        "Guess the hidden word" if mode == "guessing" else "Enter letters & colors"
+        "復刻 Wordle，一旁有輔助分析" if mode == "guessing" else "自行輸入單字與顏色"
     )
     draw_text_centered(
-        subtitle, body_font, LIGHT_GRAY, LEFT_CENTER, y + tab_height + 14
+        subtitle, body_font, LIGHT_GRAY, LEFT_CENTER, y + tab_height + 20
     )
 
 
 def draw_board():
     start_x = LEFT_CENTER - (COLS * TILE_SIZE + (COLS - 1) * GAP) // 2
-    start_y = 150
+    start_y = 160
 
     for r in range(ROWS):
         for c in range(COLS):
@@ -247,12 +261,12 @@ def draw_board():
         pygame.Rect(
             LEFT_CENTER - button_width - button_gap, 580, button_width, button_height
         ),
-        "Analyze",
+        "分析",
     ):
         request_calculation()
     if button(
         pygame.Rect(LEFT_CENTER + button_gap, 580, button_width, button_height),
-        "New Game",
+        "重開一局",
     ):
         clear_board()
 
@@ -275,7 +289,7 @@ while running:
     last_pressed = left_mouse_button
 
     # render
-    draw_text_centered("Wordle Solver", title_font, WHITE, LEFT_CENTER, 50)
+    draw_text_centered("Wordle 解題機", title_font, WHITE, LEFT_CENTER, 50)
     draw_board()
     draw_tabs()
     draw_info()

@@ -133,7 +133,7 @@ def get_best_guess_by_board(
     return get_best_guess(all_answers, possible_answers)
 
 
-all_answers = load_words("words.txt")
+all_answers = load_words("assets/words-filtered.txt")
 
 if __name__ == "__main__":
     results = get_ranked_guesses_by_board([])
