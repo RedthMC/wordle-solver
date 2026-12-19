@@ -39,7 +39,10 @@ current_col = 0
 
 mode = "guessing"
 answer = random.choice(algorithm.all_answers)
-info = []
+info = [
+    "最佳開局：",
+    "tares"
+]
 last_pressed = False
 
 
@@ -50,6 +53,7 @@ def clear_board():
     current_row = 0
     current_col = 0
     answer = random.choice(algorithm.all_answers) if mode == "guessing" else None
+    request_calculation()
 
 
 def build_board():
@@ -113,8 +117,17 @@ def request_calculation():
 
     start = time.perf_counter()
 
-    result = algorithm.get_ranked_guesses_by_board(build_board())
-    possible_answers = algorithm.get_possible_answers(build_board())
+    board = build_board()
+
+    if len(board) == 0:
+        info = [
+            "最佳開局：",
+            "tares"
+        ]
+        return
+
+    result = algorithm.get_ranked_guesses_by_board(board)
+    possible_answers = algorithm.get_possible_answers(board)
 
     elapsed = time.perf_counter() - start
 
